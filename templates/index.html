@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Agentforce Timesheet Bot</title>
+    <style>
+        body { font-family: sans-serif; display: flex; justify-content: center; align-items: center; min-height: 100vh; background-color: #f0f2f5; }
+        .chat-container { width: 400px; background: white; border-radius: 8px; box-shadow: 0 4px 8px rgba(0,0,0,0.1); padding: 20px; box-sizing: border-box; }
+        .chat-bubble { background: #e0e0e0; padding: 10px 15px; border-radius: 20px; margin-bottom: 10px; display: inline-block; max-width: 80%; }
+        .user-bubble { background: #007bff; color: white; float: right; }
+        .options { display: flex; justify-content: flex-end; gap: 10px; margin-top: 10px; }
+        .button { padding: 8px 15px; border: none; border-radius: 20px; cursor: pointer; }
+        .yes-button { background-color: #28a745; color: white; }
+        .no-button { background-color: #dc3545; color: white; }
+        .clear { clear: both; }
+    </style>
+</head>
+<body>
+    <div class="chat-container">
+        <h3>Agentforce Timesheet Bot</h3>
+        <div id="chat-box">
+            <div class="chat-bubble">Welcome! Let's review your timesheet draft for the week.</div>
+            <div class="clear"></div>
+        </div>
+        <div id="loading" style="text-align: center; margin-top: 20px; display: none;">Generating draft...</div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const chatBox = document.getElementById('chat-box');
+            const loading = document.getElementById('loading');
+            loading.style.display = 'block';
+
+            let draft = {};
+            let days = [];
+            let currentIndex = 0;
+
+            try {
+                const response = await fetch('/generate_draft');
+                draft = await response.json();
+                days = Object.keys(draft);
+            } catch (error) {
+                loading.textContent = 'Error generating draft.';
+                return;
+            }
+
+            loading.style.display = 'none';
+
+            function askQuestion() {
+                if (currentIndex >= days.length) {
+                    sendDataToServer();
+                    return;
+                }
+
+                const day = days[currentIndex];
+                const dayData = draft[day].data;
+                
+                let question = "";
+                let type = "";
+                if ('PTO' in dayData) {
+                    question = `On ${day}, my draft suggests you were Out of Office, so I have marked it as PTO. Is this correct?`;
+                    type = "PTO";
+                } else {
+                    question = `For ${day}, I have filled ${dayData.Meetings} hours from your meetings and ${dayData.Misc} as 'Misc'. Is this correct?`;
+                    type = "Misc";
+                }
+
+                addBotBubble(question);
+
+                const optionsDiv = document.createElement('div');
+                optionsDiv.classList.add('options');
+                optionsDiv.style.float = 'right';
+
+                const yesBtn = document.createElement('button');
+                yesBtn.textContent = 'Yes';
+                yesBtn.classList.add('button', 'yes-button');
+                yesBtn.onclick = () => handleAnswer('yes', day, type);
+                
+                const noBtn = document.createElement('button');
+                noBtn.textContent = 'No';
+                noBtn.classList.add('button', 'no-button');
+                noBtn.onclick = () => handleAnswer('no', day, type);
+
+                optionsDiv.appendChild(yesBtn);
+                optionsDiv.appendChild(noBtn);
+                chatBox.appendChild(optionsDiv);
+                chatBox.scrollTop = chatBox.scrollHeight;
+            }
+
+            function handleAnswer(answer, day, type) {
+                addUserBubble(answer === 'yes' ? 'Yes' : 'No');
+                document.querySelectorAll('.options').forEach(el => el.remove());
+
+                if (answer === 'no') {
+                    delete draft[day]; // Don't submit this day
+                    addBotBubble(`No problem. I will not submit your hours for ${day}.`);
+                } else {
+                    addBotBubble(`Great! ${day} confirmed.`);
+                }
+                
+                currentIndex++;
+                setTimeout(askQuestion, 1000);
+            }
+
+            function addBotBubble(text) {
+                const bubble = document.createElement('div');
+                bubble.classList.add('chat-bubble');
+                bubble.textContent = text;
+                chatBox.appendChild(bubble);
+                chatBox.appendChild(document.createElement('div')).classList.add('clear');
+                chatBox.scrollTop = chatBox.scrollHeight;
+            }
+
+            function addUserBubble(text) {
+                const bubble = document.createElement('div');
+                bubble.classList.add('chat-bubble', 'user-bubble');
+                bubble.textContent = text;
+                chatBox.appendChild(bubble);
+                chatBox.appendChild(document.createElement('div')).classList.add('clear');
+                chatBox.scrollTop = chatBox.scrollHeight;
+            }
+
+            async function sendDataToServer() {
+                addBotBubble("Finalizing submission...");
+                const response = await fetch('/submit_timesheet', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(draft)
+                });
+                const result = await response.json();
+                if (result.status === 'success') {
+                    addBotBubble("Your timesheet has been submitted to Salesforce! Have a great weekend!");
+                } else {
+                    addBotBubble("An error occurred during submission. Please check the logs.");
+                }
+            }
+
+            setTimeout(askQuestion, 1000);
+        });
+    </script>
+</body>
+</html>
